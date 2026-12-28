@@ -1,0 +1,152 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+
+      - name: Buat proyek Android
+        run: |
+          mkdir -p app/src/main/java/com/pes/volume app/src/main/assets
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.pes.volume'
+              compileSdk 34
+              defaultConfig { applicationId 'com.pes.volume'; minSdk 29; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Volume dt03" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/pes/volume/MainActivity.java <<'EOF'
+          package com.pes.volume;
+
+          import android.app.Activity;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.*;
+          import java.io.OutputStream;
+
+          public class MainActivity extends Activity {
+              private ValueCallback<Uri[]> pilih;
+              private OutputStream out;
+              private Uri hasil;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  WebView w = new WebView(this);
+                  w.getSettings().setJavaScriptEnabled(true);
+                  w.addJavascriptInterface(this, "Android");
+                  w.setWebChromeClient(new WebChromeClient() {
+                      @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (pilih != null) pilih.onReceiveValue(null);
+                          pilih = cb;
+                          startActivityForResult(p.createIntent(), 1);
+                          return true;
+                      }
+                  });
+                  setContentView(w);
+                  w.loadUrl("file:///android_asset/index.html");
+              }
+
+              @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (req == 1 && pilih != null) {
+                      pilih.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                      pilih = null;
+                  }
+              }
+
+              @JavascriptInterface public void mulai(String nama) throws Exception {
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.Downloads.DISPLAY_NAME, nama);
+                  v.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                  hasil = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                  out = getContentResolver().openOutputStream(hasil);
+              }
+
+              @JavascriptInterface public void tulis(String b64) throws Exception {
+                  out.write(Base64.decode(b64, Base64.DEFAULT));
+              }
+
+              @JavascriptInterface public void selesai() throws Exception {
+                  out.close();
+              }
+
+              @JavascriptInterface public void batal() {
+                  try { out.close(); } catch (Exception ignored) {}
+                  if (hasil != null) getContentResolver().delete(hasil, null, null);
+              }
+          }
+          EOF
+
+          cp atur_volume_dt03.html app/src/main/assets/index.html
+          cat >> app/src/main/assets/index.html <<'EOF'
+          <script>
+          let hasilBlob;
+          const buatUrl = URL.createObjectURL.bind(URL);
+          URL.createObjectURL = b => { hasilBlob = b; return buatUrl(b); };
+          HTMLAnchorElement.prototype.click = async function () {
+            const blob = hasilBlob, info = document.getElementById('msg'), tombol = document.getElementById('go');
+            const ringkas = info.textContent;
+            tombol.disabled = true;
+            await new Promise(r => setTimeout(r, 0));
+            try {
+              Android.mulai(this.download);
+              const n = 524288;
+              for (let i = 0; i < blob.size; i += n) {
+                const url = await new Promise((ok, gagal) => {
+                  const r = new FileReader();
+                  r.onload = () => ok(r.result);
+                  r.onerror = () => gagal(r.error);
+                  r.readAsDataURL(blob.slice(i, i + n));
+                });
+                Android.tulis(url.slice(url.indexOf(',') + 1));
+                info.textContent = 'Menyimpan... ' + Math.min(100, Math.round((i + n) * 100 / blob.size)) + '%';
+              }
+              Android.selesai();
+              info.textContent = ringkas + '. Tersimpan di folder Download.';
+            } catch (e) {
+              Android.batal();
+              info.textContent = 'Gagal menyimpan: ' + e.message;
+            }
+            tombol.disabled = false;
+          };
+          </script>
+          EOF
+
+      - run: gradle assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VolumeDt03-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
