@@ -95,10 +95,12 @@ jobs:
               private ValueCallback<Uri[]> pilih;
               private OutputStream out;
               private Uri hasil;
+              private WebView web;
 
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   WebView w = new WebView(this);
+                  web = w;
                   w.getSettings().setJavaScriptEnabled(true);
                   w.addJavascriptInterface(this, "Android");
                   w.setWebChromeClient(new WebChromeClient() {
@@ -111,6 +113,11 @@ jobs:
                   });
                   setContentView(w);
                   w.loadUrl("file:///android_asset/index.html");
+              }
+
+              @Override public void onBackPressed() {
+                  web.evaluateJavascript("(()=>{const b=document.querySelector('body>div[style]>button');if(b){b.click();return true}return false})()",
+                      r -> { if (!"true".equals(r)) finish(); });
               }
 
               @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -169,6 +176,13 @@ jobs:
           #go{background:linear-gradient(90deg,#16a34a,#0284c7);font-weight:700;padding:15px;margin:8px 0 0}
           #go:disabled{opacity:.5}
           #msg{text-align:center;color:#facc15;margin:10px 0 0;min-height:1em}
+          body>div[style]{box-sizing:border-box}
+          body>div[style]{background:#0b1220!important;padding:14px!important}
+          body>div[style]>button:first-child{position:sticky;top:0;z-index:1;padding:12px}
+          body>div[style] h3{margin:14px 0 8px}
+          body>div[style] select{font:inherit;background:#151e2f;color:#e5e7eb;border:1px solid #25324a;border-radius:12px;margin-bottom:8px}
+          body>div[style] .it{background:#151e2f;border:1px solid #25324a;border-radius:14px;padding:10px 12px;margin-top:8px;overflow-wrap:anywhere}
+          .grid .it div{color:#facc15;font-size:13px;overflow-wrap:anywhere}
           </style>
           <script>
           (() => {
