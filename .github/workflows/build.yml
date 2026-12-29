@@ -99,9 +99,12 @@ jobs:
               private OutputStream out;
               private Uri hasil;
               private WebView web;
+              private boolean pilihDt03;
+              private File dt03;
 
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
+                  bersihkan();
                   WebView w = new WebView(this);
                   web = w;
                   w.getSettings().setJavaScriptEnabled(true);
@@ -111,6 +114,9 @@ jobs:
                       @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                           if (pilih != null) pilih.onReceiveValue(null);
                           pilih = cb;
+                          String[] jenis = p.getAcceptTypes();
+                          pilihDt03 = jenis == null || jenis.length == 0 || jenis[0].isEmpty();
+                          if (pilihDt03) { bersihkan(); dt03 = null; }
                           startActivityForResult(p.createIntent(), 1);
                           return true;
                       }
@@ -124,6 +130,18 @@ jobs:
                       r -> { if (!"true".equals(r)) finish(); });
               }
 
+              // Hapus salinan sementara supaya penyimpanan tidak bengkak
+              private void bersihkan() {
+                  File[] isi = new File(getCacheDir(), "pilih").listFiles();
+                  if (isi != null) for (File f : isi) f.delete();
+                  dt03 = null;
+              }
+
+              @Override protected void onDestroy() {
+                  if (isFinishing()) bersihkan();
+                  super.onDestroy();
+              }
+
               @Override protected void onActivityResult(int req, int res, Intent data) {
                   if (req != 1 || pilih == null) return;
                   final ValueCallback<Uri[]> cb = pilih;
@@ -133,7 +151,11 @@ jobs:
                   Toast.makeText(this, "Membaca file...", Toast.LENGTH_SHORT).show();
                   new Thread(() -> {
                       Uri[] salinan = null;
-                      try { salinan = new Uri[]{ salin(dipilih[0]) }; }
+                      try {
+                          Uri u = salin(dipilih[0]);
+                          if (pilihDt03) dt03 = new File(u.getPath());
+                          salinan = new Uri[]{ u };
+                      }
                       catch (Exception e) {
                           runOnUiThread(() -> Toast.makeText(this, "Gagal membaca file: " + e.getMessage(), Toast.LENGTH_LONG).show());
                       }
@@ -170,8 +192,36 @@ jobs:
                   out.write(Base64.decode(b64, Base64.DEFAULT));
               }
 
+              @JavascriptInterface public double ukuran() {
+                  return dt03 == null ? -1 : dt03.length();
+              }
+
+              @JavascriptInterface public String baca(double mulai, int panjang) throws Exception {
+                  byte[] b = new byte[panjang];
+                  try (RandomAccessFile f = new RandomAccessFile(dt03, "r")) {
+                      f.seek((long) mulai);
+                      f.readFully(b);
+                  }
+                  return Base64.encodeToString(b, Base64.NO_WRAP);
+              }
+
+              // Salin bagian yang tidak berubah langsung dari file asli ke hasil
+              @JavascriptInterface public void salinBagian(double mulai, double panjang) throws Exception {
+                  try (RandomAccessFile f = new RandomAccessFile(dt03, "r")) {
+                      f.seek((long) mulai);
+                      byte[] b = new byte[1 << 20];
+                      for (long sisa = (long) panjang; sisa > 0; ) {
+                          int n = (int) Math.min(sisa, b.length);
+                          f.readFully(b, 0, n);
+                          out.write(b, 0, n);
+                          sisa -= n;
+                      }
+                  }
+              }
+
               @JavascriptInterface public void selesai() throws Exception {
                   out.close();
+                  bersihkan();
               }
 
               @JavascriptInterface public void batal() {
@@ -246,28 +296,68 @@ jobs:
           })();
           </script>
           <script>
-          let hasilBlob;
-          const buatUrl = URL.createObjectURL.bind(URL);
-          URL.createObjectURL = b => { hasilBlob = b; return buatUrl(b); };
+          // File dibaca oleh Android, bukan oleh WebView
+          const dariB64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+          const keB64 = u => { let t = ''; for (let i = 0; i < u.length; i += 8192) t += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(t); };
+          class Berkas {
+            constructor(isi = []) {
+              this.p = [];
+              for (const x of isi) {
+                if (x instanceof Berkas) { for (const q of x.p) this.p.push(q); }
+                else this.p.push({ d: new Uint8Array(x), n: x.byteLength });
+              }
+              this.size = this.p.reduce((s, q) => s + q.n, 0);
+            }
+            slice(a = 0, b = this.size) {
+              a = Math.min(a, this.size); b = Math.min(b, this.size);
+              const r = new Berkas();
+              let pos = 0;
+              for (const q of this.p) {
+                const x = Math.max(a - pos, 0), y = Math.min(b - pos, q.n);
+                if (y > x) r.p.push(q.d ? { d: q.d.subarray(x, y), n: y - x } : { o: q.o + x, n: y - x });
+                pos += q.n;
+              }
+              r.size = Math.max(b - a, 0);
+              return r;
+            }
+            async arrayBuffer() {
+              const hasil = new Uint8Array(this.size);
+              let pos = 0;
+              for (const q of this.p) { hasil.set(q.d || dariB64(Android.baca(q.o, q.n)), pos); pos += q.n; }
+              return hasil.buffer;
+            }
+          }
+          window.Blob = Berkas;
+          Object.defineProperty(document.getElementById('file'), 'files', { get() {
+            const n = Android.ukuran();
+            if (n < 0) return [];
+            const f = new Berkas();
+            f.p = [{ o: 0, n }]; f.size = n;
+            return [f];
+          } });
+
+          let hasil;
+          URL.createObjectURL = b => { hasil = b; return 'about:blank'; };
           HTMLAnchorElement.prototype.click = async function () {
-            const blob = hasilBlob, info = document.getElementById('msg'), tombol = document.getElementById('go');
+            const data = hasil, info = document.getElementById('msg'), tombol = document.getElementById('go');
             tombol.disabled = true;
             await new Promise(r => setTimeout(r, 0));
             const ringkas = info.textContent;
             try {
               Android.mulai(this.download);
-              const n = 524288;
-              for (let i = 0; i < blob.size; i += n) {
-                const url = await new Promise((ok, gagal) => {
-                  const r = new FileReader();
-                  r.onload = () => ok(r.result);
-                  r.onerror = () => gagal(r.error);
-                  r.readAsDataURL(blob.slice(i, i + n));
-                });
-                Android.tulis(url.slice(url.indexOf(',') + 1));
-                info.textContent = 'Menyimpan... ' + Math.min(100, Math.round((i + n) * 100 / blob.size)) + '%';
+              let sudah = 0;
+              for (const q of data.p) {
+                for (let i = 0; i < q.n; i += 4194304) {
+                  const n = Math.min(4194304, q.n - i);
+                  if (q.d) Android.tulis(keB64(q.d.subarray(i, i + n)));
+                  else Android.salinBagian(q.o + i, n);
+                  sudah += n;
+                  info.textContent = 'Menyimpan... ' + Math.round(sudah * 100 / data.size) + '%';
+                  await new Promise(r => setTimeout(r, 0));
+                }
               }
               Android.selesai();
+              document.getElementById('file').value = '';
               info.textContent = ringkas.replace(/\.$/, '') + '. Tersimpan di folder Download.';
             } catch (e) {
               Android.batal();
