@@ -299,6 +299,8 @@ jobs:
           // File dibaca oleh Android, bukan oleh WebView
           const dariB64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
           const keB64 = u => { let t = ''; for (let i = 0; i < u.length; i += 8192) t += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(t); };
+          // beri jeda supaya layar sempat digambar ulang
+          const jeda = () => new Promise(r => setTimeout(r, 30));
           class Berkas {
             constructor(isi = []) {
               this.p = [];
@@ -321,6 +323,7 @@ jobs:
               return r;
             }
             async arrayBuffer() {
+              await jeda();
               const hasil = new Uint8Array(this.size);
               let pos = 0;
               for (const q of this.p) { hasil.set(q.d || dariB64(Android.baca(q.o, q.n)), pos); pos += q.n; }
@@ -336,15 +339,17 @@ jobs:
             return [f];
           } });
 
-          let hasil;
+          let hasil, proses;
           URL.createObjectURL = b => { hasil = b; return 'about:blank'; };
-          HTMLAnchorElement.prototype.click = async function () {
-            const data = hasil, info = document.getElementById('msg'), tombol = document.getElementById('go');
-            tombol.disabled = true;
-            await new Promise(r => setTimeout(r, 0));
+          HTMLAnchorElement.prototype.click = function () { proses = simpan(this.download); };
+          async function simpan(nama) {
+            const data = hasil, info = document.getElementById('msg');
+            await jeda();
             const ringkas = info.textContent;
             try {
-              Android.mulai(this.download);
+              Android.mulai(nama);
+              info.textContent = 'Menyimpan... 0%';
+              await jeda();
               let sudah = 0;
               for (const q of data.p) {
                 for (let i = 0; i < q.n; i += 4194304) {
@@ -353,7 +358,7 @@ jobs:
                   else Android.salinBagian(q.o + i, n);
                   sudah += n;
                   info.textContent = 'Menyimpan... ' + Math.round(sudah * 100 / data.size) + '%';
-                  await new Promise(r => setTimeout(r, 0));
+                  await jeda();
                 }
               }
               Android.selesai();
@@ -363,7 +368,16 @@ jobs:
               Android.batal();
               info.textContent = 'Gagal menyimpan: ' + e.message;
             }
-            tombol.disabled = false;
+          }
+          const tombol = document.getElementById('go'), olah = tombol.onclick;
+          tombol.onclick = async () => {
+            if (tombol.disabled) return;
+            tombol.disabled = true;
+            const teks = tombol.textContent;
+            tombol.textContent = 'Sedang diproses, tunggu...';
+            proses = null;
+            try { await olah(); await proses; }
+            finally { tombol.disabled = false; tombol.textContent = teks; }
           };
           </script>
           EOF
