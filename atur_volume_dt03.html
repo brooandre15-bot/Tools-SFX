@@ -113,6 +113,13 @@ function alias(C,cu,str,si,S,el,plan){
  for(const away of[false,true]){const d=['BIG','GENE','COUNTER'].map(k=>list.find(c=>c.ok&&c.n===(away?'GOAL_A_':'GOAL_')+k)).find(x=>x);if(!d)continue;
   const src=C.get(d.i,'synth');for(const c of list)if(c.away===away&&!c.ok){const x=C.get(c.i,'synth');cu.set(cu.slice(src.o,src.o+src.w),x.o)}}
 }
+// di dalam cue gol, lapisan selain suara pilihan dibisukan (hanya simpul milik cue gol)
+function solo(C,cu,str,si,S,el,plan,sy){
+ const C2=table(cu,0),leaves=(nm,d,out)=>{const i=si[nm];if(i===undefined||d>8)return out;const ls=str(S,i,'lnkname').split('\n').filter(x=>x);
+  if(ls.some(l=>l in el))out.push({i,main:ls.some(l=>{const q=plan.get(el[l]);return !!q&&q.main})});for(const l of ls)if(l in si)leaves(l,d+1,out);return out};
+ const other=new Set(),goal=[];
+ for(let i=0;i<C2.n;i++){const l=leaves(str(C2,i,'synth'),0,[]);if(/^GOAL(?!_PLAYERCALL)/.test(str(C2,i,'name'))){if(l.some(x=>x.main))goal.push(...l)}else l.forEach(x=>other.add(x.i))}
+ for(const x of goal)if(!x.main&&!other.has(x.i))put(sy,S.get(x.i,'volume'),0)}
 // reps: {users: regex cue pemilik, main: regex cue utama, data: ADX, loop: biarkan berulang}
 function replaceCrowd(bank,reps,silence){
  const top=table(bank,0),row={},sub={},dv=new DataView(bank.buffer,bank.byteOffset);
@@ -142,7 +149,7 @@ function replaceCrowd(bank,reps,silence){
  se=rebuild(se,ch);const N=table(se,0);
  for(const[e,q]of plan){const d=new DataView(q.data.buffer),val={fmt:0,nch:1,sfreq:d.getUint32(8),nsmpl:d.getUint32(12)};for(const k in val)put(se,N.get(e,k),val[k])}
  for(const j of zero)for(const k of['dlytim','eg_atk'])put(sy,S.get(j,k),0);
- if(reps.some(r=>r.users.startsWith('^GOAL')))alias(C,cu,str,si,S,el,plan);
+ if(reps.some(r=>r.users.startsWith('^GOAL'))){alias(C,cu,str,si,S,el,plan);solo(C,cu,str,si,S,el,plan,sy)}
  return rebuild(bank,{[row.SOUND_ELEMENT+',utf']:se,[row.SYNTH+',utf']:sy,[row.CUE+',utf']:cu});
 }
 const reps=new Map();
